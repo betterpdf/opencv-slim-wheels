@@ -13,3 +13,11 @@ Both variants are built with:
 - GUI, video I/O, image codecs, protobuf, ADE, ITT, IPP, OpenCL, LAPACK, Eigen, quirc, FlatBuffers, tests, docs, apps, and nonfree features disabled
 - `CPU_BASELINE=SSE4_2`, `CPU_DISPATCH=AVX2`
 - Python 3.12 (x64) with Limited API (`cp37`)
+
+## Repository layout
+
+- `.github/workflows/build-wheels.yml` — thin CI orchestration workflow
+- `scripts/build_wheel.ps1` — patches `setup.py`, configures CMake options, and builds the wheel
+- `scripts/patch_setup.py` — minimal `setup.py` adjustments for headless Ninja builds
+- `scripts/test_wheel.ps1` — installs the wheel in a clean venv, runs smoke tests, and reports sizes
+- `scripts/smoke_test.py` — OpenCV runtime smoke test and build info printout
