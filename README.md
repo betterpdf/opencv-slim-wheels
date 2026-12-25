@@ -12,7 +12,7 @@ Both variants are built with:
 - `ENABLE_HEADLESS=1`, `ENABLE_CONTRIB=0`
 - GUI, video I/O, image codecs, protobuf, ADE, ITT, IPP, OpenCL, LAPACK, Eigen, quirc, FlatBuffers, tests, docs, apps, and nonfree features disabled
 - `CPU_BASELINE=SSE4_2`, `CPU_DISPATCH=AVX2`
-- Python 3.12 (x64) with Limited API (`cp37`)
+- Windows Server 2022 (MSVC 2022, Ninja), Python 3.12 (x64) with Limited API (`cp37`)
 
 ## Repository layout
 
