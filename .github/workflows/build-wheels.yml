@@ -5,6 +5,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag to publish core-imgproc-photo wheel, e.g. v4.10.0.84-slim1"
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -81,3 +86,26 @@ jobs:
           name: opencv-headless-4.10.0.84-${{ matrix.variant }}
           path: src/wheelhouse/opencv*.whl
           if-no-files-found: error
+
+  release:
+    name: publish release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download core-imgproc-photo wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: opencv-headless-4.10.0.84-core-imgproc-photo
+          path: release-assets
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/publish_release.ps1 -WheelDir release-assets -Tag "${{ inputs.release_tag }}"
