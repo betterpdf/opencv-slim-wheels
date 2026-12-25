@@ -12,9 +12,12 @@ def main() -> None:
     text, n_ffmpeg = re.subn(old_ffmpeg_re, "[]", text, count=1)
     assert n_ffmpeg == 1, f"ffmpeg pattern matched {n_ffmpeg} times"
 
-    # 2. Do not fail when optional haarcascades are absent in minimal builds
+    # 2. Do not fail when optional files are absent in minimal builds
     old_check = 'if not found and "gapi" not in relpath_re:'
-    new_check = 'if not found and "gapi" not in relpath_re and "haarcascades" not in relpath_re:'
+    new_check = (
+        'if not found and not any(k in relpath_re for k in '
+        '("gapi", "haarcascades", "py.typed", "typing")):'
+    )
     assert old_check in text, "not-found check not found in setup.py"
     text = text.replace(old_check, new_check, 1)
 
