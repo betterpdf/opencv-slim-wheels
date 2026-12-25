@@ -1,0 +1,264 @@
+name: Build slim OpenCV wheels
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: windows-x64 (${{ matrix.variant }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: core-imgproc-photo
+            build_list: core,imgproc,photo,python3
+            has_photo: "1"
+          - variant: core-imgproc
+            build_list: core,imgproc,python3
+            has_photo: "0"
+
+    env:
+      ENABLE_HEADLESS: "1"
+      ENABLE_CONTRIB: "0"
+      CI_BUILD: "0"
+
+    steps:
+      - name: Checkout opencv-python (tag 84)
+        uses: actions/checkout@v4
+        with:
+          repository: opencv/opencv-python
+          ref: "84"
+          path: src
+          submodules: false
+          fetch-depth: 1
+
+      - name: Fetch tag metadata and opencv submodule
+        shell: pwsh
+        working-directory: src
+        run: |
+          $ErrorActionPreference = "Stop"
+          git fetch --tags origin --depth 1
+          git describe --tags
+          git submodule update --init --depth 1 --recursive opencv
+
+      - name: Set up Python 3.12 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Set up MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python --version
+          python -m pip install --upgrade pip
+          # Keep pip installed because opencv-python setup.py imports pip._internal.vcs.git
+          python -m pip install "setuptools>=68,<75" wheel "scikit-build>=0.17.6" "cmake>=3.25,<4" "numpy==2.0.2" ninja
+
+      - name: Patch setup.py for headless minimal Ninja build
+        shell: pwsh
+        working-directory: src
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          from pathlib import Path
+
+          p = Path("setup.py")
+          text = p.read_text(encoding="utf-8")
+
+          # 1. Remove mandatory ffmpeg DLL expectation (not built with WITH_FFMPEG=OFF)
+          import re
+          old_ffmpeg_re = r'\[r"bin/opencv_videoio_ffmpeg\\d\{4\}%s\\\.dll" % \("_64" if is64 else ""\)\]'
+          text, n_ffmpeg = re.subn(old_ffmpeg_re, "[]", text, count=1)
+          assert n_ffmpeg == 1, f"ffmpeg pattern matched {n_ffmpeg} times"
+
+          # 2. Do not fail when optional haarcascades are absent in minimal builds
+          old_check = 'if not found and "gapi" not in relpath_re:'
+          new_check = 'if not found and "gapi" not in relpath_re and "haarcascades" not in relpath_re:'
+          assert old_check in text, "not-found check not found in setup.py"
+          text = text.replace(old_check, new_check, 1)
+
+          # 3. Disable unconditional BUILD_OPENEXR=ON from setup.py defaults
+          old_exr = '"-DBUILD_OPENEXR=ON",'
+          new_exr = '"-DBUILD_OPENEXR=OFF",'
+          assert old_exr in text, "BUILD_OPENEXR=ON not found in setup.py"
+          text = text.replace(old_exr, new_exr, 1)
+
+          # 4. Ninja does not accept -DCMAKE_GENERATOR_PLATFORM=x64
+          old_plat = 'else ["-DCMAKE_GENERATOR_PLATFORM=x64"] if is64 and sys.platform == "win32"'
+          new_plat = 'else [] if is64 and sys.platform == "win32"'
+          assert old_plat in text, "CMAKE_GENERATOR_PLATFORM=x64 line not found in setup.py"
+          text = text.replace(old_plat, new_plat, 1)
+
+          p.write_text(text, encoding="utf-8")
+          print("Patched setup.py successfully")
+          '@ | python -
+
+      - name: Build wheel
+        shell: pwsh
+        working-directory: src
+        env:
+          BUILD_LIST: ${{ matrix.build_list }}
+          CMAKE_GENERATOR: Ninja
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:CMAKE_ARGS = @(
+            "-DCMAKE_BUILD_TYPE=Release"
+            "-DBUILD_LIST=$env:BUILD_LIST"
+            "-DWITH_IPP=OFF"
+            "-DWITH_OPENCL=OFF"
+            "-DWITH_DIRECTX=OFF"
+            "-DWITH_MSMF=OFF"
+            "-DWITH_DSHOW=OFF"
+            "-DWITH_FFMPEG=OFF"
+            "-DWITH_GSTREAMER=OFF"
+            "-DWITH_JPEG=OFF"
+            "-DWITH_PNG=OFF"
+            "-DWITH_TIFF=OFF"
+            "-DWITH_WEBP=OFF"
+            "-DWITH_OPENJPEG=OFF"
+            "-DWITH_JASPER=OFF"
+            "-DWITH_OPENEXR=OFF"
+            "-DWITH_IMGCODEC_HDR=OFF"
+            "-DWITH_IMGCODEC_SUNRASTER=OFF"
+            "-DWITH_IMGCODEC_PXM=OFF"
+            "-DWITH_IMGCODEC_PFM=OFF"
+            "-DWITH_PROTOBUF=OFF"
+            "-DBUILD_PROTOBUF=OFF"
+            "-DWITH_ADE=OFF"
+            "-DWITH_ITT=OFF"
+            "-DWITH_LAPACK=OFF"
+            "-DWITH_EIGEN=OFF"
+            "-DWITH_QUIRC=OFF"
+            "-DWITH_FLATBUFFERS=OFF"
+            "-DBUILD_TESTS=OFF"
+            "-DBUILD_PERF_TESTS=OFF"
+            "-DBUILD_EXAMPLES=OFF"
+            "-DBUILD_DOCS=OFF"
+            "-DBUILD_JAVA=OFF"
+            "-DBUILD_opencv_apps=OFF"
+            "-DBUILD_opencv_js=OFF"
+            "-DCV_TRACE=OFF"
+            "-DOPENCV_ENABLE_NONFREE=OFF"
+            "-DCPU_BASELINE=SSE4_2"
+            "-DCPU_DISPATCH=AVX2"
+            "-DWITH_WIN32UI=OFF"
+            "-DWITH_QT=OFF"
+            "-DWITH_GTK=OFF"
+          ) -join " "
+          Write-Host "CMAKE_GENERATOR=$env:CMAKE_GENERATOR"
+          Write-Host "CMAKE_ARGS=$env:CMAKE_ARGS"
+          New-Item -ItemType Directory -Force -Path wheelhouse | Out-Null
+          python setup.py bdist_wheel --py-limited-api=cp37 --dist-dir=wheelhouse -v
+
+      - name: Verify wheel and report sizes
+        shell: pwsh
+        working-directory: src
+        env:
+          HAS_PHOTO: ${{ matrix.has_photo }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $whl = Get-ChildItem -Path wheelhouse -Filter "opencv*.whl" | Select-Object -First 1
+          if (-not $whl) { throw "No wheel produced in wheelhouse/" }
+          Write-Host "Wheel: $($whl.FullName)"
+
+          $venvDir = Join-Path $env:RUNNER_TEMP "verify-venv"
+          python -m venv $venvDir
+          $vpy = Join-Path $venvDir "Scripts\python.exe"
+          & $vpy -m pip install --upgrade pip
+          & $vpy -m pip install "numpy==2.0.2" $whl.FullName
+
+          @'
+          import os
+          import numpy as np
+          import cv2
+
+          print("cv2.__version__:", cv2.__version__)
+          print("cv2.__file__:", cv2.__file__)
+          build_info = cv2.getBuildInformation()
+          for line in build_info.splitlines():
+              if any(k in line for k in ("To be built:", "Disabled:", "Intel IPP:", "OpenCL:", "CPU/HW features:", "Baseline:", "requested:", "C++ Compiler:", "FFMPEG:", "JPEG:", "PNG:", "TIFF:", "WEBP:", "OpenEXR:", "MSMF:", "DirectX:")):
+                  print(line)
+
+          img = np.zeros((256, 256, 3), dtype=np.uint8)
+          cv2.putText(img, "Test 123", (20, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+          gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+          small = cv2.resize(gray, (128, 128), interpolation=cv2.INTER_AREA)
+          blur = cv2.GaussianBlur(small, (5, 5), 0)
+          kernel = np.ones((3, 3), np.uint8)
+          morph = cv2.morphologyEx(blur, cv2.MORPH_CLOSE, kernel)
+          _, bw = cv2.threshold(morph, 127, 255, cv2.THRESH_BINARY)
+          num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(bw)
+          contours, _ = cv2.findContours(bw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+          M = cv2.getRotationMatrix2D((64, 64), 5.0, 1.0)
+          rot = cv2.warpAffine(bw, M, (128, 128))
+          pts1 = np.float32([[0, 0], [127, 0], [0, 127], [127, 127]])
+          pts2 = np.float32([[4, 4], [123, 2], [2, 125], [125, 123]])
+          P = cv2.getPerspectiveTransform(pts1, pts2)
+          warped = cv2.warpPerspective(bw, P, (128, 128))
+          edges = cv2.Canny(blur, 50, 150)
+          lines = cv2.HoughLinesP(edges, 1, np.pi / 180, 10, minLineLength=10, maxLineGap=5)
+          dist = cv2.distanceTransform(bw, cv2.DIST_L2, 3)
+          ff = bw.copy()
+          mask = np.zeros((130, 130), np.uint8)
+          cv2.floodFill(ff, mask, (0, 0), 128)
+          assert num_labels >= 1
+          assert len(contours) >= 1
+          assert rot.shape == (128, 128) and warped.shape == (128, 128)
+          assert dist.shape == (128, 128)
+
+          if os.environ.get("HAS_PHOTO") == "1":
+              denoised = cv2.fastNlMeansDenoising(gray, None, 10, 7, 21)
+              inpaint_mask = np.zeros_like(gray)
+              inpaint_mask[100:110, 100:110] = 255
+              inpainted = cv2.inpaint(gray, inpaint_mask, 3, cv2.INPAINT_TELEA)
+              assert denoised.shape == gray.shape and inpainted.shape == gray.shape
+              print("photo smoke tests passed")
+          else:
+              assert not hasattr(cv2, "fastNlMeansDenoising"), "unexpected photo symbol"
+              assert not hasattr(cv2, "inpaint"), "unexpected photo symbol"
+              print("confirmed photo module excluded")
+
+          print("All smoke tests passed!")
+          '@ | & $vpy -
+
+          $whlBytes = $whl.Length
+          Write-Host ("WHL size: {0:N0} bytes ({1:N2} MB)" -f $whlBytes, ($whlBytes / 1MB))
+
+          $extractDir = Join-Path $env:RUNNER_TEMP "extract-whl"
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          python -m zipfile -e $whl.FullName $extractDir
+          $pyd = Get-ChildItem -Path $extractDir -Recurse -Filter "cv2.pyd" | Select-Object -First 1
+          if (-not $pyd) { throw "cv2.pyd not found inside wheel!" }
+          $pydBytes = $pyd.Length
+          Write-Host ("cv2.pyd raw size: {0:N0} bytes ({1:N2} MB)" -f $pydBytes, ($pydBytes / 1MB))
+
+          $zipOut = Join-Path $env:RUNNER_TEMP "cv2.zip"
+          if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
+          7z a -tzip -mx=5 -mmt=on $zipOut $pyd.FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
+          $zipBytes = (Get-Item $zipOut).Length
+          Write-Host ("cv2.pyd ZIP (-mx=5) size: {0:N0} bytes ({1:N2} MB)" -f $zipBytes, ($zipBytes / 1MB))
+
+          Write-Host "Wheel contents:"
+          Get-ChildItem -Path $extractDir -Recurse -File | ForEach-Object {
+            "{0,12:N0}  {1}" -f $_.Length, $_.FullName.Substring($extractDir.Length + 1)
+          }
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencv-headless-4.10.0.84-${{ matrix.variant }}
+          path: src/wheelhouse/opencv*.whl
+          if-no-files-found: error

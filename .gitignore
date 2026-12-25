@@ -1,0 +1,5 @@
+artifacts/
+.venv-test/
+*.whl
+__pycache__/
+*.pyc
